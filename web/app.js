@@ -4,6 +4,7 @@ const ICONS={
   give:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>',
   requests:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>',
   pickups:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9h16l-1.5 10h-13z"/><path d="M8 9a4 4 0 0 1 8 0"/></svg>',
+  reports:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>',
   wallet:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M16 12.5h2"/><path d="M3 9h18"/></svg>'
 };
 // Full catalog: every category, the life stages it serves, its default points tier and its subcategories.
@@ -72,11 +73,11 @@ const NEIGHBORS=["Priya S.","Dana K.","Marisol R.","Hannah L.","Jo W.","Aisha B.
 // Shared state and helpers. The backend (window.__bumpBackend) decides where data lives.
 const B=window.__bumpBackend;
 const MODE_NOTE=B.modeNote;
-let ME=null,bootDone=false,loadError="";
+let ME=null,bootDone=false,loadError="",confirmingDelete=false;
 const loaded={};
-const COLS=["members","listings","interests","holds","requests"];
-const D={members:[],listings:[],interests:[],holds:[],requests:[]};
-let S={me:null,listings:[],interests:{},holds:[],mine:[],requests:[],myRequests:[],saved:[],ledger:[],lastLost:null};
+const COLS=["members","listings","interests","holds","requests","reports"];
+const D={members:[],listings:[],interests:[],holds:[],requests:[],reports:[]};
+let S={reports:[],me:null,listings:[],interests:{},holds:[],mine:[],requests:[],myRequests:[],saved:[],ledger:[],lastLost:null};
 const lsGet=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 S.saved=lsGet("bumpalong-saved",[]);
@@ -100,15 +101,17 @@ function rebuild(){
     owner:l.giverId===ME.id?"You":nameOf(l.giverId),
     gone:l.status!=="open",
     interested:D.interests.filter(i=>i.listingId===l.id&&i.userId!==ME.id).length,
-    safety:l.safety||[],desc:l.desc||"No extra details."}))
+    safety:(l.safety||[]).filter(x=>!/^Recall check passed/.test(x)),desc:l.desc||"No extra details."}))
     .sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   S.mine=S.listings.filter(l=>l.giverId===ME.id).map(l=>l.id);
   S.holds=D.holds.filter(h=>h.receiverId===ME.id||h.giverId===ME.id)
     .map(h=>({...h,role:h.giverId===ME.id?"giver":"receiver",messages:h.messages||[]}))
     .sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
-  const reqs=D.requests.slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(r=>({...r,who:nameOf(r.whoId)}));
+  const reqs=D.requests.filter(r=>!r.hidden).slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(r=>({...r,who:nameOf(r.whoId)}));
   S.requests=reqs.filter(r=>r.whoId!==ME.id);
   S.myRequests=reqs.filter(r=>r.whoId===ME.id);
+  // Admins see every report; everyone else sees only their own (the database decides).
+  S.reports=D.reports.slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   const dismissed=lsGet("bumpalong-dismissed",[]);
   const lost=D.listings.find(l=>(l.status==="drawn"||l.status==="done")&&D.interests.some(i=>i.listingId===l.id&&i.userId===ME.id)&&!D.holds.some(h=>h.listingId===l.id&&h.receiverId===ME.id)&&!dismissed.includes(l.id));
   S.lastLost=lost?{id:lost.id,who:"Another neighbor"}:null;
@@ -126,10 +129,27 @@ function renderNav(){
   if(!S.me){$("#nav").innerHTML="";$("#walletMini").innerHTML="";return}
   const activeHolds=S.holds.filter(h=>h.state==="offered"||h.state==="accepted").length;
   const items=[["feed","Nearby"],["give","Give"],["requests","Requests"],["pickups","Pickups"],["wallet","Points"]];
-  $("#nav").innerHTML=items.map(([k,t])=>`<button data-nav="${k}" ${view===k?'aria-current="page"':""}>${ICONS[k]}<span>${t}</span>${k==="pickups"&&activeHolds?`<span class="badge">${activeHolds}</span>`:""}</button>`).join("");
+  const openReports=S.reports.filter(r=>r.status==="open").length;
+  if(S.me.admin) items.push(["reports","Reports"]);
+  $("#nav").innerHTML=items.map(([k,t])=>`<button data-nav="${k}" ${view===k?'aria-current="page"':""}>${ICONS[k]}<span>${t}</span>${k==="pickups"&&activeHolds?`<span class="badge">${activeHolds}</span>`:""}${k==="reports"&&openReports?`<span class="badge">${openReports}</span>`:""}</button>`).join("");
   $("#walletMini").innerHTML=`<div class="small muted">Your points</div><b>${S.me.balance}</b><div class="small muted">Reliability ${S.me.reliability} of 100</div>`;
 }
 function demoBar(){return `<div class="demo-bar"><span><b>${esc(S.me?S.me.name:"")}</b> · ${MODE_NOTE}</span>${B.signOut?`<button class="btn small ghost" data-act="signout">Sign out</button>`:""}</div>`}
+
+// Bumpalong doesn't run recall lookups yet, so it says so and points to the official lists.
+const RECALL_CATS=["Car seats","Strollers and carriers","Sleep","Nursery furniture","Baby gear and play"];
+function recallNote(l){
+  return `<div class="note warn small">Check for recalls before you use this. Bumpalong doesn't check for you yet. Search <a href="https://www.saferproducts.gov/PublicSearch" target="_blank" rel="noopener">SaferProducts.gov</a> and <a href="https://www.cpsc.gov/Recalls" target="_blank" rel="noopener">CPSC recalls</a>${l.cat==="Car seats"?`, and the <a href="https://www.nhtsa.gov/recalls" target="_blank" rel="noopener">NHTSA car seat recall lookup</a>`:""} for ${l.model?`<b>${esc(l.model)}</b>`:"the brand and model"}.</div>`;
+}
+function legalLine(){return `<p class="small muted legal-line">By joining you agree to the <a href="terms.html" target="_blank">Terms</a> and <a href="privacy.html" target="_blank">Privacy Policy</a>. <a href="safety.html" target="_blank">Safety guide</a>.</p>`}
+const REPORT_REASONS=["Recalled or unsafe item","Banned item","Not as described","Asking for money","Spam or scam","Rude or unsafe behavior","Something else"];
+function reportBox(col,id,label){
+  if(S.reports.some(r=>r.targetCol===col&&r.targetId===id&&r.reporterId===ME.id)) return `<span class="small muted">You reported this.</span>`;
+  return `<details class="report"><summary>${label||"Report"}</summary><form class="stack" data-report="${col}|${esc(id)}">
+  <select aria-label="What's wrong">${REPORT_REASONS.map(r=>`<option>${r}</option>`).join("")}</select>
+  <textarea rows="2" maxlength="400" placeholder="Anything the organizer should know (optional)" aria-label="Details"></textarea>
+  <button class="btn small" type="submit">Send report</button></form></details>`;
+}
 
 function renderFeed(){
   const q=filter.q.toLowerCase().trim();
@@ -140,7 +160,7 @@ function renderFeed(){
   const cats=filter.stage?CATALOG.filter(c=>c.stages.includes(filter.stage)):CATALOG;
   const ic=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const hero=`<section class="hero"><div><h1>Baby things, passed along by neighbors.</h1><p class="lead">Give and get pregnancy, postpartum and baby items for free: fairly, safely, and without digging through a busy group.</p><div class="row"><button class="btn primary big" data-nav="give">Give something</button><button class="btn ghost big" data-nav="requests">Post a request</button></div></div><div class="art">${ic('<path d="M3 11l3-6h12l3 6"/><path d="M4 11h16v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M9 15h6"/>')}</div></section>
-  <section class="promises"><div class="promise">${ic('<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>')}<h3>Fair, not fastest</h3><p>Items go to a random draw when the window closes, so nobody has to refresh all day.</p></div><div class="promise">${ic('<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>')}<h3>Safe to pass on</h3><p>Car seats, pumps and cribs get checked before they're listed. Recalled and banned items never go up.</p></div><div class="promise">${ic('<path d="M12 21v-9"/><path d="M12 12c0-4 3-6 7-6 0 4-3 6-7 6z"/><path d="M12 14c0-3-2-5-6-5 0 3 2 5 6 5z"/>')}<h3>Nobody shut out</h3><p>Everyone gets free items each month, even with zero points.</p></div></section>`;
+  <section class="promises"><div class="promise">${ic('<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>')}<h3>Fair, not fastest</h3><p>Items go to a random draw when the window closes, so nobody has to refresh all day.</p></div><div class="promise">${ic('<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>')}<h3>Safe to pass on</h3><p>Banned items are blocked, and car seats, pumps and cribs go through safety questions before they're listed.</p></div><div class="promise">${ic('<path d="M12 21v-9"/><path d="M12 12c0-4 3-6 7-6 0 4-3 6-7 6z"/><path d="M12 14c0-3-2-5-6-5 0 3 2 5 6 5z"/>')}<h3>Nobody shut out</h3><p>Everyone gets free items each month, even with zero points.</p></div></section>`;
   return `${demoBar()}${hero}<div class="head"><div><h2>Free near you</h2><p class="muted">Everything from pregnancy to toddler, shared by neighbors in your group. Tap an item to see details and say you're interested.</p></div></div>
   <div class="stages" role="group" aria-label="Life stage"><button class="stage" aria-pressed="${!filter.stage}" data-stage=""><b>Everything</b><span>${S.listings.filter(l=>!l.gone).length} items</span></button>${STAGES.map(st=>`<button class="stage" aria-pressed="${filter.stage===st}" data-stage="${st}"><b>${st}</b><span>${STAGE_NOTE[st]}</span></button>`).join("")}</div>
   <div class="toolbar"><input id="q" type="search" placeholder="Search pregnancy pillow, pump, 0 to 3 months, stroller…" value="${esc(filter.q)}" aria-label="Search">
@@ -169,7 +189,7 @@ function renderDetail(){
   const atCap=S.me.received+(t==="Large"?2:1)>S.me.cap;
   const isOwn=l.owner==="You";
   let action="";
-  if(isOwn) action=`<div class="note info">This is your listing. You'll be told when the draw picks someone.</div>`;
+  if(isOwn) action=`<div class="note info">This is your listing. You'll be told when the draw picks someone.</div>${l.status==="open"?`<div class="row"><button class="btn small ghost" data-act="takeDown" data-id="${l.id}">Take it down</button></div>`:""}`;
   else if(S.holds.find(h=>h.listingId===l.id&&h.role==="receiver"&&h.state!=="done"&&h.state!=="released")) action=`<div class="note ok">You won this one. Go to <button class="btn small" data-nav="pickups">Pickups</button> to accept and pick a time.</div>`;
   else if(atCap) action=`<div class="note warn">You've reached this month's limit of ${S.me.cap} items. It resets on the 1st.</div>`;
   else if(!afford) action=`<div class="note warn">You need ${cost} points for a ${t} item and you have ${S.me.balance}. Give something away to earn more.</div>`;
@@ -183,11 +203,12 @@ function renderDetail(){
   return `${demoBar()}<button class="back" data-nav="feed">← Back to nearby items</button>
   <div class="two"><div class="stack"><div class="panel" style="padding:0;overflow:hidden">${thumb(l)}</div>
     <div class="panel"><h2>About this item</h2><p>${esc(l.desc)}</p>
-    <dl class="kv"><dt>Category</dt><dd>${esc(l.cat)}${l.sub?" › "+esc(l.sub):""}${l.bundle?" (bundle)":""}</dd><dt>Good for</dt><dd>${(CAT[l.cat]||{stages:[]}).stages.join(", ")}</dd><dt>Condition</dt><dd>${esc(l.cond)}</dd>${l.size?`<dt>Size or age</dt><dd>${esc(l.size)}</dd>`:""}<dt>Pickup</dt><dd>${esc(l.pickup)}</dd><dt>Area</dt><dd>${esc(l.area||"Not given")} (agree the exact spot in chat after you pick a time)</dd><dt>Giver</dt><dd>${esc(l.owner)}</dd></dl>
+    <dl class="kv"><dt>Category</dt><dd>${esc(l.cat)}${l.sub?" › "+esc(l.sub):""}${l.bundle?" (bundle)":""}</dd><dt>Good for</dt><dd>${(CAT[l.cat]||{stages:[]}).stages.join(", ")}</dd>${l.model?`<dt>Brand and model</dt><dd>${esc(l.model)}</dd>`:""}<dt>Condition</dt><dd>${esc(l.cond)}</dd>${l.size?`<dt>Size or age</dt><dd>${esc(l.size)}</dd>`:""}<dt>Pickup</dt><dd>${esc(l.pickup)}</dd><dt>Area</dt><dd>${esc(l.area||"Not given")} (agree the exact spot in chat after you pick a time)</dd><dt>Giver</dt><dd>${esc(l.owner)}</dd></dl>
     ${l.safety.length?`<div class="row">${l.safety.map(s=>`<span class="pill ok">${esc(s)}</span>`).join("")}</div>`:""}
+    ${RECALL_CATS.includes(l.cat)?recallNote(l):""}
     ${shopBox(shopFor(l,"parts"),"Used pumps need new personal parts.")}${shopBox(shopFor(l,"new"))}</div></div>
   <div class="panel"><div class="row"><span class="pill tier">${t} · ${cost} pts</span>${l.closes&&l.mode!=="First come"?`<span class="pill neutral">Draw in <span class="timer" data-closes="${l.closes}">${fmtLeft(l.closes-Date.now())}</span></span>`:`<span class="pill neutral">${esc(l.mode)}</span>`}</div>
-  <h1>${esc(l.title)}</h1><p class="muted small">${l.interested+(mine?1:0)} neighbors interested</p>${action}</div></div>`;
+  <h1>${esc(l.title)}</h1><p class="muted small">${l.interested+(mine?1:0)} neighbors interested</p>${action}${isOwn?"":reportBox("listings",l.id,"Report this listing")}</div></div>`;
 }
 
 function renderGive(){
@@ -208,17 +229,16 @@ function renderGive(){
    <div class="field"><label for="g-window">Claim window</label><select id="g-window"><option value="2">2 hours</option><option value="12" selected>12 hours</option><option value="24">24 hours</option><option value="48">48 hours</option></select></div>
   </div>
   <div class="field"><label for="g-desc">Details</label><textarea id="g-desc" rows="3" placeholder="What's included, any wear or missing parts"></textarea></div>
-  <div class="field"><label for="g-photo">Photos</label><input id="g-photo" type="file" accept="image/*" multiple><span class="small muted">We remove location data from photos and blur any child's face we detect.</span></div>
   <div id="g-msg"></div>
   <div class="row"><button class="btn primary" type="submit">Check and publish</button><span class="small muted" id="g-tier"></span></div>
   </form>
-  ${S.mine.length?`<div class="panel" style="margin-top:16px"><h2>Your listings</h2>${S.mine.map(id=>{const l=S.listings.find(x=>x.id===id);return l?`<div class="row"><b>${esc(l.title)}</b><span class="pill neutral">${l.status==="done"?"Handed off":l.status==="drawn"?"Picked":"Active"}</span><span class="small muted">${l.interested} interested</span></div>`:""}).join("")}</div>`:""}`;
+  ${S.mine.length?`<div class="panel" style="margin-top:16px"><h2>Your listings</h2>${S.mine.map(id=>{const l=S.listings.find(x=>x.id===id);return l?`<div class="row"><b>${esc(l.title)}</b><span class="pill neutral">${l.status==="done"?"Handed off":l.status==="drawn"?"Picked":"Active"}</span><span class="small muted">${l.interested} interested</span>${l.status==="open"?`<button class="btn small ghost" data-act="takeDown" data-id="${l.id}">Take down</button>`:""}</div>`:""}).join("")}</div>`:""}`;
 }
 function safetyFields(cat,sub){
-  if(cat==="Car seats") return `<div class="field"><label for="s-exp">Expiry date on the label</label><input id="s-exp" type="month"></div><div class="field"><label for="s-crash">Has it ever been in a crash?</label><select id="s-crash"><option value="">Choose one</option><option value="no">No, never</option><option value="yes">Yes</option><option value="unsure">Not sure</option></select></div><div class="field"><label for="s-model">Brand and model</label><input id="s-model" placeholder="For the recall check"></div>`;
+  if(cat==="Car seats") return `<div class="field"><label for="s-exp">Expiry date on the label</label><input id="s-exp" type="month"></div><div class="field"><label for="s-crash">Has it ever been in a crash?</label><select id="s-crash"><option value="">Choose one</option><option value="no">No, never</option><option value="yes">Yes</option><option value="unsure">Not sure</option></select></div><div class="field"><label for="s-model">Brand and model</label><input id="s-model" placeholder="So neighbors can check recalls"></div>`;
   if(cat==="Bottles and formula") return `<div class="field"><label for="s-formula">Formula or food?</label><select id="s-formula"><option value="na">No</option><option value="sealed">Yes, sealed and in date</option><option value="open">Yes, opened</option></select></div>`;
   if(cat==="Nursing and pumping") return `<div class="field"><label for="s-pump">Is this a breast pump?</label><select id="s-pump"><option value="none">Not a pump</option><option value="closed">Yes, closed-system (multi-user)</option><option value="open">Yes, open-system (single-user)</option></select></div><div class="field"><label for="s-sealed">Personal parts (flanges, valves, tubing)</label><select id="s-sealed"><option value="na">Not included</option><option value="sealed">Included, new and sealed</option><option value="used">Included, used</option></select></div>`;
-  if(cat==="Sleep"||cat==="Nursery furniture") return `<div class="field"><label for="s-model">Brand and model</label><input id="s-model" placeholder="For the recall check"></div><div class="field"><label for="s-year">Year made</label><input id="s-year" type="number" min="1990" max="2026" placeholder="e.g. 2022"></div><div class="field"><label for="s-mod">Modified or homemade?</label><select id="s-mod"><option value="no">No</option><option value="yes">Yes</option></select></div>`;
+  if(cat==="Sleep"||cat==="Nursery furniture") return `<div class="field"><label for="s-model">Brand and model</label><input id="s-model" placeholder="So neighbors can check recalls"></div><div class="field"><label for="s-year">Year made</label><input id="s-year" type="number" min="1990" max="2026" placeholder="e.g. 2022"></div><div class="field"><label for="s-mod">Modified or homemade?</label><select id="s-mod"><option value="no">No</option><option value="yes">Yes</option></select></div>`;
   return "";
 }
 function checkGive(){
@@ -247,16 +267,15 @@ function checkGive(){
   }
   if(cat==="Sleep"||cat==="Nursery furniture"){
     if($("#s-mod").value==="yes") errs.push("Homemade or modified sleep products can't be listed.");
-    if(!$("#s-model").value.trim()) warns.push("Add the brand and model so we can run the recall check.");
+    if(!$("#s-model").value.trim()) warns.push("Add the brand and model so neighbors can check for recalls.");
   }
-  if(["Car seats","Strollers and carriers","Sleep","Nursery furniture","Baby gear and play"].includes(cat)&&!errs.length) badges.push("Recall check passed (CPSC)");
   return {errs,warns,badges,title,cat,sub};
 }
 
 function renderRequests(){
   return `${demoBar()}<div class="head"><div><h1>Requests</h1><p class="muted">Ask for what you need. Neighbors can see what you need and list a match.</p></div></div>
   <div class="two"><div class="stack"><div class="panel"><h2>Nearby requests</h2>
-  ${S.requests.map(r=>`<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:10px"><div><b>${esc(r.what)}</b><div class="small muted">${esc(r.who)}${r.area?" · "+esc(r.area):""} · ${esc(r.by)}${r.size?" · "+esc(r.size):""}</div></div><button class="btn small" data-nav="give">I have one</button></div>`).join("")}</div>
+  ${S.requests.map(r=>`<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:10px"><div><b>${esc(r.what)}</b><div class="small muted">${esc(r.who)}${r.area?" · "+esc(r.area):""} · ${esc(r.by)}${r.size?" · "+esc(r.size):""}</div></div><div class="row"><button class="btn small" data-nav="give">I have one</button>${reportBox("requests",r.id)}</div></div>`).join("")||`<p class="muted small">No requests yet.</p>`}</div>
   ${S.myRequests.length?`<div class="panel"><h2>Your requests</h2>${S.myRequests.map(r=>`<div><b>${esc(r.what)}</b> <span class="small muted">${esc(r.by)} · open for 30 days</span></div>`).join("")}</div>`:""}</div>
   <div class="stack"><form class="panel" id="reqForm"><h2>Ask for something</h2>
   <div class="field"><label for="r-what">What do you need?</label><input id="r-what" placeholder="e.g. Baby carrier" required></div>
@@ -292,6 +311,7 @@ function holdPanel(h){
   }
   if(h.state==="done") body=`<div class="note ok">${esc(giver?(h.resultGiver||h.result):h.result)}</div>`;
   if(h.state==="released") body=`<div class="note warn">${esc(giver?(h.resultGiver||h.result):h.result)}</div>`;
+  if(h.state==="offered"||h.state==="accepted") body+=reportBox("holds",h.id,"Report a problem with this pickup");
   return `<div class="panel"><div class="row" style="justify-content:space-between"><div><h2>${esc(l.title)}</h2><div class="small muted">${giver?"To "+esc(h.receiverName||"a neighbor"):"From "+esc(l.owner)}${l.area?" · "+esc(l.area):""}</div></div><span class="pill tier">${t} · ${TIER_PTS[t]} pts</span></div>${body}</div>`;
 }
 
@@ -307,14 +327,38 @@ function renderWallet(){
   <div class="two" style="margin-top:16px"><div class="panel"><h2>History</h2><div class="tablewrap"><table><thead><tr><th>When</th><th>What</th><th style="text-align:right">Points</th></tr></thead><tbody>${S.ledger.slice().reverse().map(e=>`<tr><td>${esc(fmtWhen(e.t))}</td><td>${esc(e.what)}</td><td class="num">${e.amt>0?"+":""}${e.amt}</td></tr>`).join("")}</tbody></table></div></div>
   <div class="panel"><h2>How points work</h2><div class="tablewrap"><table><thead><tr><th>Size</th><th>Examples</th><th style="text-align:right">Points</th></tr></thead><tbody>
   <tr><td>Small</td><td>Clothes bundle, toys, books</td><td class="num">50</td></tr><tr><td>Medium</td><td>Bouncer, carrier, car seat</td><td class="num">150</td></tr><tr><td>Large</td><td>Stroller, crib, glider</td><td class="num">300</td></tr></tbody></table></div>
-  <p class="small muted">Givers earn the item's points; receivers spend them. You can receive up to 8 items a month.</p></div></div>`;
+  <p class="small muted">Givers earn the item's points; receivers spend them. You can receive up to 8 items a month.</p></div></div>
+  <div class="two" style="margin-top:16px"><form class="panel stack" id="profileForm"><h2>Your profile</h2>
+   <div class="field"><label for="p-name">Display name</label><input id="p-name" maxlength="40" value="${esc(m.name||"")}"></div>
+   <div class="field"><label for="p-area">Neighborhood</label><input id="p-area" maxlength="60" value="${esc(m.area||"")}" placeholder="No street address"></div>
+   <div class="row"><button class="btn primary" type="submit">Save</button>${B.signOut?`<button class="btn ghost" type="button" data-act="signout">Sign out</button>`:""}</div></form>
+  ${api.deleteAccount?`<div class="panel stack"><h2>Delete your account</h2><p class="small muted">Removes your profile, points, listings, requests and reports, and your sign-in. Pickups in progress pass to the next person. This can't be undone.</p>
+   ${confirmingDelete?`<div class="note bad">Delete everything now?</div><div class="row"><button class="btn primary" data-act="deleteAccount">Yes, delete my account</button><button class="btn" data-act="keepAccount">Keep it</button></div>`:`<div class="row"><button class="btn" data-act="askDelete">Delete my account</button></div>`}</div>`:""}</div>`;
+}
+
+function renderReports(){
+  if(!S.me.admin){view="feed";return renderFeed()}
+  const groups={};
+  S.reports.filter(r=>r.status==="open").forEach(r=>{const k=r.targetCol+"|"+r.targetId;(groups[k]=groups[k]||[]).push(r)});
+  const keys=Object.keys(groups);
+  const what=(col,id)=>{
+    if(col==="listings"){const l=D.listings.find(x=>x.id===id);return l?`Listing: <b>${esc(l.title)}</b> by ${esc(nameOf(l.giverId))}${l.hidden?' <span class="pill bad">Hidden</span>':""}`:"Listing (gone)"}
+    if(col==="requests"){const r=D.requests.find(x=>x.id===id);return r?`Request: <b>${esc(r.what)}</b> by ${esc(nameOf(r.whoId))}${r.hidden?' <span class="pill bad">Hidden</span>':""}`:"Request (gone)"}
+    if(col==="holds") return "A pickup (the organizer can read its chat in Supabase)";
+    return `Member: <b>${esc(nameOf(id))}</b>`;
+  };
+  const owner=(col,id)=>{const l=col==="listings"&&D.listings.find(x=>x.id===id),r=col==="requests"&&D.requests.find(x=>x.id===id);return l?l.giverId:r?r.whoId:null};
+  return `${demoBar()}<div class="head"><div><h1>Reports</h1><p class="muted">Three reports hide a listing or request until you decide. Hiding closes the reports; restoring dismisses them.</p></div></div>
+  ${keys.length?`<div class="stack">${keys.map(k=>{const [col,id]=k.split("|"),rs=groups[k],who=owner(col,id);return `<div class="panel stack"><div>${what(col,id)}</div>
+   ${rs.map(r=>`<div class="small"><b>${esc(nameOf(r.reporterId))}</b>: ${esc(r.reason)} <span class="muted">· ${esc(fmtWhen(r.createdAt))}</span></div>`).join("")}
+   <div class="row">${col!=="holds"?`<button class="btn small primary" data-act="moderate" data-col="${col}" data-id="${esc(id)}" data-hide="1">Hide</button><button class="btn small" data-act="moderate" data-col="${col}" data-id="${esc(id)}" data-hide="0">Restore and dismiss</button>`:""}${who?`<button class="btn small ghost" data-act="moderate" data-col="members" data-id="${esc(who)}" data-hide="1">Pause ${esc(nameOf(who))}</button>`:""}</div></div>`}).join("")}</div>`:`<div class="empty">No open reports.</div>`}`;
 }
 
 function render(){
   renderNav();
   if(!ME||!S.me){$("#main").innerHTML=gateHtml();return}
-  const r={feed:renderFeed,detail:renderDetail,give:renderGive,requests:renderRequests,pickups:renderPickups,wallet:renderWallet}[view];
-  $("#main").innerHTML=r();
+  const r={feed:renderFeed,detail:renderDetail,give:renderGive,requests:renderRequests,pickups:renderPickups,wallet:renderWallet,reports:renderReports}[view];
+  $("#main").innerHTML=r()+`<footer class="foot small muted"><a href="safety.html" target="_blank">Safety guide</a> · <a href="terms.html" target="_blank">Terms</a> · <a href="privacy.html" target="_blank">Privacy</a></footer>`;
   if(view==="give"){const c=$("#g-cat"),sb=$("#g-sub");
     const updTier=()=>{const t=tierOf({cat:c.value,sub:sb.value});$("#g-safety").innerHTML=safetyFields(c.value,sb.value);$("#g-tier").textContent=`${t} item: you earn ${TIER_PTS[t]} points when it's picked up.`};
     const updCat=()=>{sb.innerHTML=CAT[c.value].subs.map(x=>`<option>${esc(x)}</option>`).join("");updTier()};
@@ -323,10 +367,12 @@ function render(){
 }
 function go(v){view=v;window.scrollTo(0,0);render()}
 
-function ledger(what,amt){S.ledger.push({when:new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}),what,amt})}
 
 
 // Rules, draw, handoff and event handlers.
+// Every move goes through api.<name>. The public site's backend (Supabase) runs each move as a database function,
+// so points and pickups can't be faked from the browser. The invite-only pilot has no server, so LOCAL does the same
+// moves in the page, trusting the people who were invited.
 async function sha(s){
   try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}
   catch(e){let h=5381;for(const c of s)h=((h<<5)+h+c.charCodeAt(0))>>>0;return h.toString(16).padStart(8,"0")}
@@ -335,6 +381,10 @@ const SYS_JOIN="Chat stays in the app. Phone numbers and links are hidden.";
 const intId=(lid,uid)=>`${lid}__${String(uid).replace(/[^A-Za-z0-9_-]/g,"-")}`;
 const holdId=l=>`hold_${l.id}_${l.round||0}`;
 const newHold=(l,id,receiverId,backups)=>({id,listingId:l.id,giverId:l.giverId,receiverId,receiverName:nameOf(receiverId),backups,state:"offered",acceptBy:Date.now()+6*3600e3,slot:null,messages:[{sys:true,by:"",t:SYS_JOIN}],createdAt:Date.now()});
+class UserError extends Error{}
+const fail=m=>{throw new UserError(m)};
+// Errors the database raises on purpose carry hint "bumpalong" and a message written for people.
+const userMsg=err=>err instanceof UserError||(err&&err.hint==="bumpalong")?err.message:"That didn't go through. Try again.";
 
 function quote(t){
   const m=S.me;
@@ -345,41 +395,19 @@ function quote(t){
   if(k&&m[k]>0) return {ok:true,method:"allowance",cost:0};
   return {ok:false,msg:`You need ${cost} points for a ${t} item and you have ${m.balance}. Give something away to earn more.`};
 }
+function maskChat(t){
+  const masked=t.replace(/\+?\(?\d[\d\s().-]{6,}\d/g,"[number hidden]").replace(/https?:\/\/\S+|www\.\S+/gi,"[link hidden]");
+  if(/venmo|zelle|cash ?app|paypal|\$\s?\d/i.test(t)) return [{sys:true,by:"",t:"Payment requests aren't allowed. Bumpalong is free."}];
+  const out=[{by:ME.id,t:masked.slice(0,500),at:Date.now()}];
+  if(masked!==t) out.push({sys:true,by:"",t:"Phone numbers and links are hidden."});
+  return out;
+}
 
-// Deterministic draw: the same listing and round always produce the same order, so a retry can't change the winner.
-async function localDraw(l){
-  const hid=holdId(l);
-  if(await B.get("holds",hid)){ if(l.status==="open") await B.patch("listings",l.id,{status:"drawn"}); return; }
-  const seen=new Set(),el=[];
-  for(const i of D.interests.filter(x=>x.listingId===l.id)){
-    const rel=(memberOf(i.userId)||{}).reliability??80;
-    if(i.userId===l.giverId||seen.has(i.userId)||rel<40||!memberOf(i.userId)) continue;
-    seen.add(i.userId);el.push(i.userId);
-  }
-  if(!el.length){await B.patch("listings",l.id,{closes:Date.now()+12*3600e3});return}
-  const keys=await Promise.all(el.map(async id=>[id,await sha(`${l.id}:${l.round||0}:${id}`)]));
-  keys.sort((a,b)=>a[1]<b[1]?-1:a[1]>b[1]?1:0);
-  const order=keys.map(k=>k[0]);
-  await B.set("holds",hid,newHold(l,hid,order[0],order.slice(1,4)));
-  await B.patch("listings",l.id,{status:"drawn"});
-}
-async function localClaim(l){
-  const hid=holdId(l);
-  if(await B.get("holds",hid)) return false;
-  await B.set("holds",hid,newHold(l,hid,ME.id,[]));
-  await B.patch("listings",l.id,{status:"drawn"});
-  return true;
-}
-async function localCredit(h,l,t){
-  const g=await B.get("members",l.giverId); if(!g) return;
-  const earn=TIER_PTS[t];
-  await B.patch("members",l.giverId,{balance:(g.balance||0)+earn,ledger:[...(g.ledger||[]),{t:Date.now(),what:"Gave: "+l.title,amt:earn}].slice(-100)});
-}
 async function reopen(l){
   for(const i of D.interests.filter(x=>x.listingId===l.id)) await B.del("interests",i.id);
   await B.patch("listings",l.id,{status:"open",round:(l.round||0)+1,closes:l.mode==="First come"?null:Date.now()+12*3600e3});
 }
-async function localRelease(h,mode,resR,resG){
+async function closeHold(h,mode,resR,resG){
   const l=D.listings.find(x=>x.id===h.listingId); if(!l) return;
   const f=await B.get("holds",h.id); if(!f||f.state==="released"||f.state==="done") return;
   await B.patch("holds",h.id,{state:"released",result:resR,resultGiver:resG});
@@ -389,8 +417,64 @@ async function localRelease(h,mode,resR,resG){
     if(!(await B.get("holds",id2))) await B.set("holds",id2,newHold(l,id2,next[0],next.slice(1)));
   } else await reopen(l);
 }
-// mode "next": offer to the next backup, or reopen the listing. mode "reopen": reopen the listing.
-const releaseHold=(h,mode,resR,resG)=>(B.releaseHold||localRelease)(h,mode,resR,resG);
+const LOCAL={
+  async join(name,area){
+    if(!(await B.get("members",ME.id))) await B.set("members",ME.id,{name,area,balance:300,reliability:80,floorSmall:2,floorMedium:1,received:0,cap:8,month:monthKey(),ledger:[{t:Date.now(),what:"Starting balance",amt:300}],joinedAt:Date.now()});
+  },
+  updateProfile:(name,area)=>B.patch("members",ME.id,{name,area}),
+  refreshMonth:()=>B.patch("members",ME.id,{month:monthKey(),received:0,floorSmall:2,floorMedium:1}),
+  // Deterministic draw: the same listing and round always produce the same order, so a retry can't change the winner.
+  async runDraw(l){
+    const hid=holdId(l);
+    if(await B.get("holds",hid)){ if(l.status==="open") await B.patch("listings",l.id,{status:"drawn"}); return; }
+    const seen=new Set(),el=[];
+    for(const i of D.interests.filter(x=>x.listingId===l.id)){
+      const m=memberOf(i.userId);
+      if(!m||i.userId===l.giverId||seen.has(i.userId)||(m.reliability??80)<40||m.banned) continue;
+      seen.add(i.userId);el.push(i.userId);
+    }
+    if(!el.length){await B.patch("listings",l.id,{closes:Date.now()+12*3600e3});return}
+    const keys=await Promise.all(el.map(async id=>[id,await sha(`${l.id}:${l.round||0}:${id}`)]));
+    keys.sort((a,b)=>a[1]<b[1]?-1:a[1]>b[1]?1:0);
+    const order=keys.map(k=>k[0]);
+    await B.set("holds",hid,newHold(l,hid,order[0],order.slice(1,4)));
+    await B.patch("listings",l.id,{status:"drawn"});
+  },
+  async claim(l){
+    const q=quote(tierOf(l)); if(!q.ok) fail(q.msg);
+    const hid=holdId(l);
+    if(await B.get("holds",hid)) return false;
+    await B.set("holds",hid,newHold(l,hid,ME.id,[]));
+    await B.patch("listings",l.id,{status:"drawn"});
+    return true;
+  },
+  accept:h=>B.patch("holds",h.id,{state:"accepted"}),
+  slot:(h,slot)=>B.patch("holds",h.id,{slot,messages:[...(h.messages||[]),{sys:true,by:"",t:`Pickup set for ${slot}.`}].slice(-100)}),
+  async message(h,t){const f=await B.get("holds",h.id);if(f) await B.patch("holds",h.id,{messages:[...(f.messages||[]),...maskChat(t)].slice(-100)})},
+  decline:h=>closeHold(h,"next","You passed. It went to the next person, with no penalty because you said so in time.",`${S.me.name} passed. It went to the next person.`),
+  async cancel(h){await B.patch("members",ME.id,{reliability:Math.max(0,S.me.reliability-3)});await closeHold(h,"next","Cancelled early. Reliability -3. The item went to the next person.",`${S.me.name} cancelled. It went to the next person.`)},
+  declineAtPickup:h=>closeHold(h,"reopen","Declined at pickup because it didn't match the listing. No points moved and no penalty.","The receiver said the item didn't match the listing. No points moved. Your listing is open again."),
+  expire:h=>closeHold(h,"next","The time to accept ran out, so it went to the next person.","The time to accept ran out, so it went to the next person."),
+  async confirm(h){
+    const f=await B.get("holds",h.id),l=D.listings.find(x=>x.id===h.listingId);
+    if(!f||f.state!=="accepted"||f.receiverId!==ME.id||!l) return "";
+    const t=tierOf(l),q=quote(t); if(!q.ok) fail(q.msg);
+    const m=S.me,patch={received:m.received+CAP_W[t],reliability:Math.min(100,m.reliability+3)};
+    let note;
+    if(q.method==="points"){patch.balance=m.balance-q.cost;note=`${q.cost} points spent.`}
+    else{patch[ALLOW[t]]=m[ALLOW[t]]-1;note="Used your free allowance, no points spent."}
+    patch.ledger=[...S.ledger,{t:Date.now(),what:(q.method==="points"?"Received: ":"Received with free allowance: ")+l.title,amt:-q.cost}].slice(-100);
+    await B.patch("holds",h.id,{state:"done",result:`Handoff confirmed. ${note} Reliability +3.`,resultGiver:`Handoff confirmed. You earned ${TIER_PTS[t]} points.`});
+    await B.patch("members",ME.id,patch);
+    await B.patch("listings",l.id,{status:"done"});
+    const g=await B.get("members",l.giverId);
+    if(g) await B.patch("members",l.giverId,{balance:(g.balance||0)+TIER_PTS[t],ledger:[...(g.ledger||[]),{t:Date.now(),what:"Gave: "+l.title,amt:TIER_PTS[t]}].slice(-100)});
+    return note;
+  },
+  moderate:()=>fail("Moderation needs the public site."),
+  deleteAccount:null
+};
+const api=new Proxy({},{get:(_,k)=>B[k]||LOCAL[k]});
 
 let maintaining=false;
 async function maintain(){
@@ -398,12 +482,12 @@ async function maintain(){
   maintaining=true;
   try{
     const now=Date.now();
-    if(S.me.month!==monthKey()) await B.patch("members",ME.id,{month:monthKey(),received:0,floorSmall:2,floorMedium:1});
+    if(S.me.month!==monthKey()) await api.refreshMonth();
     for(const l of D.listings){
-      if(l.status==="open"&&l.mode!=="First come"&&l.closes&&l.closes<=now) await (B.runDraw||localDraw)(l);
+      if(l.status==="open"&&l.mode!=="First come"&&l.closes&&l.closes<=now) await api.runDraw(l);
     }
     for(const h of S.holds){
-      if(h.state==="offered"&&h.acceptBy&&h.acceptBy<now) await releaseHold(h,"next","The time to accept ran out, so it went to the next person.","The time to accept ran out, so it went to the next person.");
+      if(h.state==="offered"&&h.acceptBy&&h.acceptBy<now) await api.expire(h);
     }
   }catch(e){console.warn("maintain",e)}
   finally{maintaining=false}
@@ -415,17 +499,20 @@ function onData(){
   rebuild();
   maintain();
   const a=document.activeElement;
-  const typing=a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&$("#main").contains(a);
+  // An empty chat box doesn't hold back new messages; anything half-typed does.
+  const chatId=a&&a.id&&a.id.startsWith("msg-")?a.id:"";
+  const typing=a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&$("#main").contains(a)&&!(chatId&&!a.value);
   const giveDirty=view==="give"&&$("#g-title")&&($("#g-title").value||$("#g-desc").value);
   if(typing||giveDirty){pendingRender=true;renderNav();return}
   pendingRender=false;render();
+  if(chatId){const el=document.getElementById(chatId);if(el)el.focus();const c=document.getElementById("chat-"+chatId.slice(4));if(c)c.scrollTop=c.scrollHeight}
 }
 document.addEventListener("focusout",()=>{if(pendingRender)setTimeout(()=>{if(pendingRender&&!document.activeElement.closest("#main")){pendingRender=false;if(ME&&isLoaded()){rebuild();render()}}},80)});
 
 function gateHtml(){
   if(loadError) return `<div class="panel stack"><h2>Couldn't load</h2><div class="note warn">${esc(loadError)}</div></div>`;
   if(!bootDone) return `<div class="empty">Loading…</div>`;
-  if(!ME) return B.signInHtml();
+  if(!ME) return B.signInHtml()+legalLine();
   if(!isLoaded()) return `<div class="empty">Loading your neighborhood…</div>`;
   const first=(ME.name||"").split(/\s+/)[0]||"";
   const last=((ME.name||"").split(/\s+/)[1]||"")[0];
@@ -433,6 +520,7 @@ function gateHtml(){
   <form class="panel" id="joinForm" novalidate><div class="fields">
   <div class="field"><label for="j-name">Display name</label><input id="j-name" maxlength="40" value="${esc(first+(last?" "+last+".":""))}" required></div>
   <div class="field"><label for="j-area">Neighborhood</label><input id="j-area" maxlength="60" placeholder="e.g. Maple Grove (no street address)"></div></div>
+  <label class="check"><input type="checkbox" id="j-agree"> I'm 18 or older and agree to the <a href="terms.html" target="_blank">Terms</a> and <a href="privacy.html" target="_blank">Privacy Policy</a>.</label>
   <div id="j-msg"></div><button class="btn primary" type="submit">Join</button></form>`;
 }
 
@@ -450,39 +538,29 @@ document.addEventListener("click",async e=>{
     if(act==="googleSignin"){await B.signInGoogle();return}
     if(!S.me) return;
     if(act==="saveSearch"){const label=(filter.q||filter.cat||"Everything");if(!S.saved.includes(label))S.saved.push(label);save();render();toast("Search saved on this device.");return}
+    if(act==="askDelete"){confirmingDelete=true;render();return}
+    if(act==="keepAccount"){confirmingDelete=false;render();return}
+    if(act==="deleteAccount"){await api.deleteAccount();lsSet("bumpalong-saved",[]);lsSet("bumpalong-dismissed",[]);await B.signOut();location.reload();return}
+    if(act==="moderate"){await api.moderate(a.dataset.col,id,a.dataset.hide==="1");toast(a.dataset.hide==="1"?"Hidden":"Restored");return}
+    if(act==="takeDown"){await B.patch("listings",id,{status:"removed"});toast("Listing taken down");return}
     if(act==="interest"){
       const l=D.listings.find(x=>x.id===id); if(!l||l.giverId===ME.id) return;
       if(l.status!=="open"){toast("This one is no longer open.");return}
       const q=quote(tierOf(l)); if(!q.ok){toast(q.msg);return}
-      if(l.mode==="First come"){const ok=await (B.claim||localClaim)(l);toast(ok?"It's yours. Go to Pickups to accept.":"Someone just claimed it.");if(ok)go("pickups");return}
+      if(l.mode==="First come"){const ok=await api.claim(l);toast(ok?"It's yours. Go to Pickups to accept.":"Someone just claimed it.");if(ok)go("pickups");return}
       const chips=[...document.querySelectorAll('#chipset [aria-pressed="true"]')].map(b=>b.dataset.chip);
       await B.set("interests",intId(l.id,ME.id),{listingId:l.id,userId:ME.id,chips,createdAt:Date.now()});
       toast("You're in the draw");return}
     if(act==="withdraw"){await B.del("interests",intId(id,ME.id));toast("Interest withdrawn, no penalty");return}
-    const h=D.holds.find(x=>x.id===id);
+    const h=S.holds.find(x=>x.id===id);
     if(!h) return;
-    const l=D.listings.find(x=>x.id===h.listingId);
-    const msgs=(h.messages||[]);
-    if(act==="accept"){await B.patch("holds",id,{state:"accepted"});toast("Accepted. Pick a time.");return}
-    if(act==="decline"){await releaseHold(h,"next","You passed. It went to the next person, with no penalty because you said so in time.",`${S.me.name} passed. It went to the next person.`);return}
-    if(act==="slot"){const slot=a.dataset.slot;await B.patch("holds",id,{slot,messages:[...msgs,{sys:true,by:"",t:`Pickup set for ${slot}.`}].slice(-200)});return}
-    if(act==="cancel"){await B.patch("members",ME.id,{reliability:Math.max(0,S.me.reliability-3)});await releaseHold(h,"next","Cancelled early. Reliability -3. The item went to the next person.",`${S.me.name} cancelled. It went to the next person.`);return}
-    if(act==="declineAtPickup"){
-      await releaseHold(h,"reopen","Declined at pickup because it didn't match the listing. No points moved and no penalty.","The receiver said the item didn't match the listing. No points moved. Your listing is open again.");return}
-    if(act==="gotit"){
-      const f=await B.get("holds",id); if(!f||f.state!=="accepted"||f.receiverId!==ME.id||!l) return;
-      const t=tierOf(l),q=quote(t); if(!q.ok){toast(q.msg);return}
-      const m=S.me,patch={received:m.received+CAP_W[t],reliability:Math.min(100,m.reliability+3)};
-      let note;
-      if(q.method==="points"){patch.balance=m.balance-q.cost;note=`${q.cost} points spent.`}
-      else{patch[ALLOW[t]]=m[ALLOW[t]]-1;note="Used your free allowance, no points spent."}
-      patch.ledger=[...S.ledger,{t:Date.now(),what:(q.method==="points"?"Received: ":"Received with free allowance: ")+l.title,amt:-q.cost}].slice(-100);
-      await B.patch("holds",id,{state:"done",result:`Handoff confirmed. ${note} Reliability +3.`,resultGiver:`Handoff confirmed. You earned ${TIER_PTS[t]} points.`});
-      await B.patch("members",ME.id,patch);
-      if(B.creditGiver) await B.creditGiver(f,l,t);
-      else{await B.patch("listings",l.id,{status:"done"});await localCredit(f,l,t)}
-      toast("Enjoy it!");return}
-  }catch(err){console.warn(err);toast("That didn't go through. Try again.")}
+    if(act==="accept"){await api.accept(h);toast("Accepted. Pick a time.");return}
+    if(act==="decline"){await api.decline(h);return}
+    if(act==="slot"){await api.slot(h,a.dataset.slot);return}
+    if(act==="cancel"){await api.cancel(h);return}
+    if(act==="declineAtPickup"){await api.declineAtPickup(h);return}
+    if(act==="gotit"){await api.confirm(h);toast("Enjoy it!");return}
+  }catch(err){console.warn(err);toast(userMsg(err))}
 });
 document.addEventListener("input",e=>{
   if(e.target.id==="q"){filter.q=e.target.value;const pos=e.target.selectionStart;render();const q=$("#q");q.focus();q.setSelectionRange(pos,pos)}
@@ -497,14 +575,26 @@ document.addEventListener("submit",async e=>{
   if(e.target.id==="joinForm"){
     const name=$("#j-name").value.trim().slice(0,40);
     if(!name){$("#j-msg").innerHTML=`<div class="note bad">Add a display name.</div>`;return}
-    if(!(await B.get("members",ME.id))) await B.set("members",ME.id,{name,area:$("#j-area").value.trim().slice(0,60),balance:300,reliability:80,floorSmall:2,floorMedium:1,received:0,cap:8,month:monthKey(),ledger:[{t:Date.now(),what:"Starting balance",amt:300}],joinedAt:Date.now()});
+    if(!$("#j-agree").checked){$("#j-msg").innerHTML=`<div class="note bad">Please confirm you're 18 or older and agree to the Terms and Privacy Policy.</div>`;return}
+    await api.join(name,$("#j-area").value.trim().slice(0,60));
     return}
   if(!S.me) return;
+  if(e.target.dataset.report){
+    const [col,tid]=e.target.dataset.report.split("|"),f=e.target;
+    const reason=[f.querySelector("select").value,f.querySelector("textarea").value.trim()].filter(Boolean).join(": ").slice(0,500);
+    await B.set("reports",`${col}:${tid}:${ME.id}`,{reporterId:ME.id,targetCol:col,targetId:tid,reason,createdAt:Date.now()});
+    f.closest("details").open=false;toast("Thanks. An organizer will take a look.");return}
+  if(e.target.id==="profileForm"){
+    const name=$("#p-name").value.trim().slice(0,40);
+    if(!name){toast("Add a display name.");return}
+    await api.updateProfile(name,$("#p-area").value.trim().slice(0,60));toast("Saved");return}
   if(e.target.id==="giveForm"){
     const r=checkGive(),box=$("#g-msg");
     if(r.errs.length){box.innerHTML=r.errs.map(x=>`<div class="note bad">${esc(x)}</div>`).join("");return}
     const id="L"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),mode=$("#g-mode").value;
-    await B.set("listings",id,{id,giverId:ME.id,title:r.title.slice(0,120),cat:r.cat,sub:r.sub,cond:$("#g-cond").value,size:$("#g-size").value.trim().slice(0,60),area:$("#g-area").value.trim().slice(0,60)||S.me.area||"",mode,closes:mode==="First come"?null:Date.now()+(+$("#g-window").value)*3600e3,pickup:$("#g-pickup").value,safety:r.badges,desc:$("#g-desc").value.trim().slice(0,1000),status:"open",round:0,tier:tierOf({cat:r.cat,sub:r.sub}),createdAt:Date.now()});
+    try{
+      await B.set("listings",id,{id,giverId:ME.id,title:r.title.slice(0,120),cat:r.cat,sub:r.sub,cond:$("#g-cond").value,size:$("#g-size").value.trim().slice(0,60),area:$("#g-area").value.trim().slice(0,60)||S.me.area||"",mode,closes:mode==="First come"?null:Date.now()+(+$("#g-window").value)*3600e3,pickup:$("#g-pickup").value,model:(($("#s-model")||{}).value||"").trim().slice(0,80),safety:r.badges,desc:$("#g-desc").value.trim().slice(0,1000),status:"open",round:0,tier:tierOf({cat:r.cat,sub:r.sub}),createdAt:Date.now()});
+    }catch(err){box.innerHTML=`<div class="note bad">${esc(userMsg(err))}</div>`;return}
     box.innerHTML=r.warns.map(x=>`<div class="note warn">${esc(x)}</div>`).join("")+`<div class="note ok">Published. Neighbors can see it now.</div>`;
     $("#giveForm").reset();setTimeout(()=>{detailId=id;rebuild();go("detail")},900);
     return}
@@ -518,18 +608,13 @@ document.addEventListener("submit",async e=>{
     $("#reqForm").reset();toast("Request posted");return}
   const cid=e.target.dataset.chat;
   if(cid){
-    const inp=$("#msg-"+cid);let t=inp.value.trim();if(!t)return;
-    const f=await B.get("holds",cid);if(!f)return;
-    const masked=t.replace(/(\+?\d[\d\s().-]{6,}\d)/g,"[number hidden]").replace(/https?:\/\/\S+/g,"[link hidden]");
-    const add=[];
-    if(/venmo|zelle|cash ?app|paypal|\$\d/i.test(t)) add.push({sys:true,by:"",t:"Payment requests aren't allowed. Bumpalong is free."});
-    else add.push({by:ME.id,t:masked.slice(0,500)});
-    if(masked!==t) add.push({sys:true,by:"",t:"Phone numbers and links are hidden."});
+    const inp=$("#msg-"+cid);const t=inp.value.trim();if(!t)return;
+    const h=S.holds.find(x=>x.id===cid);if(!h)return;
     inp.value="";
-    await B.patch("holds",cid,{messages:[...(f.messages||[]),...add].slice(-200)});
+    await api.message(h,t);
     const c=$("#chat-"+cid);if(c)c.scrollTop=c.scrollHeight;
   }
-  }catch(err){console.warn(err);toast("That didn't go through. Try again.")}
+  }catch(err){console.warn(err);toast(userMsg(err))}
 });
 setInterval(()=>{document.querySelectorAll("[data-closes]").forEach(el=>{el.textContent=fmtLeft(+el.dataset.closes-Date.now())})},30000);
 setInterval(()=>{maintain()},30000);

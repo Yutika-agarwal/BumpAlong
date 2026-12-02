@@ -1,0 +1,47 @@
+name: Publish site
+# Publishes the web folder to GitHub Pages. Set two repository variables first
+# (Settings > Secrets and variables > Actions > Variables): SUPABASE_URL and SUPABASE_ANON_KEY.
+# Optional: GOOGLE_SIGNIN=false hides the Google button until you've set up Google sign-in.
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Check the built app matches web/src
+        run: node web/build.mjs && git diff --exit-code -- web/app.js web/index.html
+      - name: Write config.js
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          GOOGLE_SIGNIN: ${{ vars.GOOGLE_SIGNIN }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Set the SUPABASE_URL and SUPABASE_ANON_KEY repository variables first."; exit 1
+          fi
+          node -e 'const c={supabaseUrl:process.env.SUPABASE_URL,supabaseAnonKey:process.env.SUPABASE_ANON_KEY};if(process.env.GOOGLE_SIGNIN==="false")c.google=false;require("fs").writeFileSync("web/config.js","window.BUMPALONG_CONFIG="+JSON.stringify(c)+";\n")'
+      - name: Stage site
+        run: mkdir -p _site && cp -r web/index.html web/app.js web/config.js web/styles.css web/quiz.html web/safety.html web/terms.html web/privacy.html web/src _site/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
