@@ -53,7 +53,7 @@ export const BANNED_PHRASES: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /** Phrases that contain a banned word but are fine to share. */
-const ALLOWED_PHRASES = ["pacifier clip", "pacifier holder"];
+export const ALLOWED_PHRASES = ["pacifier clip", "pacifier holder"];
 
 const RECALL_CATEGORIES = new Set(["Car seats", "Strollers and carriers", "Sleep", "Nursery furniture", "Baby gear and play"]);
 

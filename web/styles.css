@@ -153,3 +153,22 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
   h1{font-size:1.4rem}
 }
 @media (prefers-reduced-motion:no-preference){.card{transition:border-color .15s}}
+/* Reports, account and legal links. */
+details.report{font-size:.84rem;color:var(--muted)}
+details.report summary{cursor:pointer;display:inline-block;padding:4px 0;text-decoration:underline;text-underline-offset:3px}
+details.report[open] summary{color:var(--ink)}
+details.report form{margin-top:8px;max-width:420px}
+details.report select,details.report textarea{border:1px solid var(--line);background:var(--bg);border-radius:var(--r-sm);padding:8px 12px;width:100%}
+label.check{display:flex;gap:10px;align-items:flex-start;margin:14px 0 4px;font-size:.9rem}
+label.check input{margin-top:4px;width:18px;height:18px;flex:none;accent-color:var(--brand)}
+a{color:var(--brand)}
+.foot{margin-top:40px;padding-top:16px;border-top:1px solid var(--line)}
+.foot a,.legal-line a{color:inherit;text-underline-offset:3px}
+.legal-line{margin-top:12px}
+/* Standalone pages: safety guide, terms, privacy. */
+.doc{max-width:720px;margin:0 auto;padding:32px clamp(16px,4vw,32px) 80px;display:flex;flex-direction:column;gap:14px}
+.doc h1{font-size:2.2rem;margin-top:12px}
+.doc h2{margin-top:18px}
+.doc ul{margin:0;padding-left:1.2em;display:flex;flex-direction:column;gap:6px}
+.doc .fill{background:var(--warn-soft);color:var(--warn);border-radius:6px;padding:0 6px}
+.doc .back{color:var(--muted)}

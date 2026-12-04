@@ -11,9 +11,11 @@ window.__bumpBackend=(function(){
       if(!claude||!claude.use) return null;
       const user=await claude.use("user"); db=await claude.use("db");
       if(!user||!db) return null;
-      const me=await user.me();
-      if(!me||!me.id) return null;
-      return {id:String(me.id).replace(/[^A-Za-z0-9_-]/g,"-"),name:me.name||""};
+      // id() is the stable, opaque id for this viewer; me() adds the claude.ai name when the page may see it.
+      const id=user.id?await user.id():(await user.me()||{}).id;
+      if(!id) return null;
+      let name="";try{name=((await user.me())||{}).name||""}catch(e){}
+      return {id:String(id).replace(/[^A-Za-z0-9_-]/g,"-"),name};
     },
     signInHtml(){
       return `<div class="panel stack"><h1>Sign in to join</h1><p class="muted">This pilot runs inside Claude. Sign in to claude.ai, then open the link you were sent. If you're signed in and still see this, ask the organizer to share the page with you with edit access.</p></div>`;

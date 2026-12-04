@@ -1,11 +1,11 @@
 // Shared state and helpers. The backend (window.__bumpBackend) decides where data lives.
 const B=window.__bumpBackend;
 const MODE_NOTE=B.modeNote;
-let ME=null,bootDone=false,loadError="";
+let ME=null,bootDone=false,loadError="",confirmingDelete=false;
 const loaded={};
-const COLS=["members","listings","interests","holds","requests"];
-const D={members:[],listings:[],interests:[],holds:[],requests:[]};
-let S={me:null,listings:[],interests:{},holds:[],mine:[],requests:[],myRequests:[],saved:[],ledger:[],lastLost:null};
+const COLS=["members","listings","interests","holds","requests","reports"];
+const D={members:[],listings:[],interests:[],holds:[],requests:[],reports:[]};
+let S={reports:[],me:null,listings:[],interests:{},holds:[],mine:[],requests:[],myRequests:[],saved:[],ledger:[],lastLost:null};
 const lsGet=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 S.saved=lsGet("bumpalong-saved",[]);
@@ -29,15 +29,17 @@ function rebuild(){
     owner:l.giverId===ME.id?"You":nameOf(l.giverId),
     gone:l.status!=="open",
     interested:D.interests.filter(i=>i.listingId===l.id&&i.userId!==ME.id).length,
-    safety:l.safety||[],desc:l.desc||"No extra details."}))
+    safety:(l.safety||[]).filter(x=>!/^Recall check passed/.test(x)),desc:l.desc||"No extra details."}))
     .sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   S.mine=S.listings.filter(l=>l.giverId===ME.id).map(l=>l.id);
   S.holds=D.holds.filter(h=>h.receiverId===ME.id||h.giverId===ME.id)
     .map(h=>({...h,role:h.giverId===ME.id?"giver":"receiver",messages:h.messages||[]}))
     .sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
-  const reqs=D.requests.slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(r=>({...r,who:nameOf(r.whoId)}));
+  const reqs=D.requests.filter(r=>!r.hidden).slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(r=>({...r,who:nameOf(r.whoId)}));
   S.requests=reqs.filter(r=>r.whoId!==ME.id);
   S.myRequests=reqs.filter(r=>r.whoId===ME.id);
+  // Admins see every report; everyone else sees only their own (the database decides).
+  S.reports=D.reports.slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   const dismissed=lsGet("bumpalong-dismissed",[]);
   const lost=D.listings.find(l=>(l.status==="drawn"||l.status==="done")&&D.interests.some(i=>i.listingId===l.id&&i.userId===ME.id)&&!D.holds.some(h=>h.listingId===l.id&&h.receiverId===ME.id)&&!dismissed.includes(l.id));
   S.lastLost=lost?{id:lost.id,who:"Another neighbor"}:null;
