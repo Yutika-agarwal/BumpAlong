@@ -28,5 +28,5 @@
     },
   };
   const me = { id: sessionStorage.getItem("fake-user") || "user-" + Math.random().toString(36).slice(2, 8), name: sessionStorage.getItem("fake-name") || "Test Person" };
-  window.claude = { use: async (what) => (what === "user" ? { me: async () => me } : what === "db" ? db : null) };
+  window.claude = { use: async (what) => (what === "user" ? { id: async () => me.id, me: async () => me } : what === "db" ? db : null) };
 })();

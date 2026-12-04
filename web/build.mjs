@@ -63,3 +63,21 @@ ${app}
 </script>
 `);
 console.log("built app.js, index.html, dist/pilot.html");
+
+// The same pilot as a complete page, with the safety, terms and privacy pages beside it, for publishing as a
+// Claude artifact from files (web/dist/artifact). Declare the db and user capabilities on the artifact.
+const pilot = readFileSync(join(root, "dist/pilot.html"), "utf8");
+wr("dist/artifact/index.html", `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body>
+${pilot}
+</body>
+</html>
+`);
+for (const f of ["safety.html", "terms.html", "privacy.html", "styles.css"]) wr(`dist/artifact/${f}`, rd(f));
+console.log("built dist/artifact");
+
